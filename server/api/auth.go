@@ -23,8 +23,11 @@ func (a *API) registerAuthRoutes(r *mux.Router) {
 		r.HandleFunc("/login", a.handleLogin).Methods("POST")
 		r.HandleFunc("/logout", a.sessionRequired(a.handleLogout)).Methods("POST")
 		r.HandleFunc("/register", a.handleRegister).Methods("POST")
+		r.HandleFunc("/registerorfetch", a.handleRegisterOrFetch).Methods("POST")
 		r.HandleFunc("/teams/{teamID}/regenerate_signup_token", a.sessionRequired(a.handlePostTeamRegenerateSignupToken)).Methods("POST")
 		r.HandleFunc("/users/{userID}/changepassword", a.sessionRequired(a.handleChangePassword)).Methods("POST")
+		r.HandleFunc("/users/{userID}/changeemail", a.sessionRequired(a.handleChangeEmail)).Methods("POST")
+		r.HandleFunc("/users/{userID}/changeusername", a.sessionRequired(a.handleChangeUsername)).Methods("POST")
 	}
 }
 
@@ -246,6 +249,106 @@ func (a *API) handleRegister(w http.ResponseWriter, r *http.Request) {
 	auditRec.Success()
 }
 
+func (a *API) handleRegisterOrFetch(w http.ResponseWriter, r *http.Request) {
+	// swagger:operation POST /registerorfetch registerorfetch
+	//
+	// Register new user or fetch existing
+	//
+	// ---
+	// produces:
+	// - application/json
+	// parameters:
+	// - name: body
+	//   in: body
+	//   description: Register request
+	//   required: true
+	//   schema:
+	//     "$ref": "#/definitions/RegisterRequest"
+	// responses:
+	//   '200':
+	//     description: success
+	//   '401':
+	//     description: invalid registration token
+	//   '500':
+	//     description: internal error
+	if a.MattermostAuth {
+		a.errorResponse(w, r, model.NewErrNotImplemented("not permitted in plugin mode"))
+		return
+	}
+
+	if len(a.singleUserToken) > 0 {
+		// Not permitted in single-user mode
+		a.errorResponse(w, r, model.NewErrUnauthorized("not permitted in single-user mode"))
+		return
+	}
+
+	requestBody, err := io.ReadAll(r.Body)
+	if err != nil {
+		a.errorResponse(w, r, err)
+		return
+	}
+
+	var registerData model.RegisterRequest
+	err = json.Unmarshal(requestBody, &registerData)
+	if err != nil {
+		a.errorResponse(w, r, err)
+		return
+	}
+	registerData.Email = strings.TrimSpace(registerData.Email)
+	registerData.Username = strings.TrimSpace(registerData.Username)
+
+	// Validate token
+	if len(registerData.Token) > 0 {
+		team, err2 := a.app.GetRootTeam()
+		if err2 != nil {
+			a.errorResponse(w, r, err2)
+			return
+		}
+
+		if registerData.Token != team.SignupToken {
+			a.errorResponse(w, r, model.NewErrUnauthorized("invalid token"))
+			return
+		}
+	} else {
+		// No signup token, check if no active users
+		userCount, err2 := a.app.GetRegisteredUserCount()
+		if err2 != nil {
+			a.errorResponse(w, r, err2)
+			return
+		}
+		if userCount > 0 {
+			a.errorResponse(w, r, model.NewErrUnauthorized("no sign-up token and user(s) already exist"))
+			return
+		}
+	}
+
+	if err = registerData.IsValid(); err != nil {
+		a.errorResponse(w, r, err)
+		return
+	}
+
+	auditRec := a.makeAuditRecord(r, "registerorfetch", audit.Fail)
+	defer a.audit.LogRecord(audit.LevelAuth, auditRec)
+	auditRec.AddMeta("username", registerData.Username)
+
+	userId, err := a.app.RegisterOrFetchUser(registerData.Username, registerData.Email, registerData.Password)
+	if err != nil && userId == "" {
+		a.errorResponse(w, r, model.NewErrBadRequest(err.Error()))
+		return
+	}
+
+	if err != nil {
+		// means the user was already there
+		// TODO alexeyqu improve semantics here
+		jsonStringResponse(w, http.StatusOK, "{\"userId\": \"" + userId + "\", \"isNew\": false}")
+	} else {
+		// means we've created a new one
+		jsonStringResponse(w, http.StatusOK, "{\"userId\": \"" + userId + "\", \"isNew\": true}")
+	}
+
+	auditRec.Success()
+}
+
 func (a *API) handleChangePassword(w http.ResponseWriter, r *http.Request) {
 	// swagger:operation POST /users/{userID}/changepassword changePassword
 	//
@@ -314,6 +417,158 @@ func (a *API) handleChangePassword(w http.ResponseWriter, r *http.Request) {
 	defer a.audit.LogRecord(audit.LevelAuth, auditRec)
 
 	if err = a.app.ChangePassword(userID, requestData.OldPassword, requestData.NewPassword); err != nil {
+		a.errorResponse(w, r, model.NewErrBadRequest(err.Error()))
+		return
+	}
+
+	jsonStringResponse(w, http.StatusOK, "{}")
+	auditRec.Success()
+}
+
+func (a *API) handleChangeEmail(w http.ResponseWriter, r *http.Request) {
+	// swagger:operation POST /users/{userID}/changeemail changeEmail
+	//
+	// Change a user's email
+	//
+	// ---
+	// produces:
+	// - application/json
+	// parameters:
+	// - name: userID
+	//   in: path
+	//   description: User ID
+	//   required: true
+	//   type: string
+	// - name: body
+	//   in: body
+	//   description: Change email request
+	//   required: true
+	//   schema:
+	//     "$ref": "#/definitions/ChangeEmailRequest"
+	// security:
+	// - BearerAuth: []
+	// responses:
+	//   '200':
+	//     description: success
+	//   '400':
+	//     description: invalid request
+	//     schema:
+	//       "$ref": "#/definitions/ErrorResponse"
+	//   '500':
+	//     description: internal error
+	//     schema:
+	//       "$ref": "#/definitions/ErrorResponse"
+	if a.MattermostAuth {
+		a.errorResponse(w, r, model.NewErrNotImplemented("not permitted in plugin mode"))
+		return
+	}
+
+	if len(a.singleUserToken) > 0 {
+		// Not permitted in single-user mode
+		a.errorResponse(w, r, model.NewErrUnauthorized("not permitted in single-user mode"))
+		return
+	}
+
+	vars := mux.Vars(r)
+	userID := vars["userID"]
+
+	requestBody, err := io.ReadAll(r.Body)
+	if err != nil {
+		a.errorResponse(w, r, err)
+		return
+	}
+
+	var requestData model.ChangeEmailRequest
+	if err = json.Unmarshal(requestBody, &requestData); err != nil {
+		a.errorResponse(w, r, err)
+		return
+	}
+
+	if err = requestData.IsValid(); err != nil {
+		a.errorResponse(w, r, err)
+		return
+	}
+
+	auditRec := a.makeAuditRecord(r, "changeEmail", audit.Fail)
+	defer a.audit.LogRecord(audit.LevelAuth, auditRec)
+
+	if err = a.app.ChangeEmail(userID, requestData.Password, requestData.NewEmail); err != nil {
+		a.errorResponse(w, r, model.NewErrBadRequest(err.Error()))
+		return
+	}
+
+	jsonStringResponse(w, http.StatusOK, "{}")
+	auditRec.Success()
+}
+
+func (a *API) handleChangeUsername(w http.ResponseWriter, r *http.Request) {
+	// swagger:operation POST /users/{userID}/changeusername changeUsername
+	//
+	// Change username
+	//
+	// ---
+	// produces:
+	// - application/json
+	// parameters:
+	// - name: userID
+	//   in: path
+	//   description: User ID
+	//   required: true
+	//   type: string
+	// - name: body
+	//   in: body
+	//   description: Change username request
+	//   required: true
+	//   schema:
+	//     "$ref": "#/definitions/ChangeUsernameRequest"
+	// security:
+	// - BearerAuth: []
+	// responses:
+	//   '200':
+	//     description: success
+	//   '400':
+	//     description: invalid request
+	//     schema:
+	//       "$ref": "#/definitions/ErrorResponse"
+	//   '500':
+	//     description: internal error
+	//     schema:
+	//       "$ref": "#/definitions/ErrorResponse"
+	if a.MattermostAuth {
+		a.errorResponse(w, r, model.NewErrNotImplemented("not permitted in plugin mode"))
+		return
+	}
+
+	if len(a.singleUserToken) > 0 {
+		// Not permitted in single-user mode
+		a.errorResponse(w, r, model.NewErrUnauthorized("not permitted in single-user mode"))
+		return
+	}
+
+	vars := mux.Vars(r)
+	userID := vars["userID"]
+
+	requestBody, err := io.ReadAll(r.Body)
+	if err != nil {
+		a.errorResponse(w, r, err)
+		return
+	}
+
+	var requestData model.ChangeUsernameRequest
+	if err = json.Unmarshal(requestBody, &requestData); err != nil {
+		a.errorResponse(w, r, err)
+		return
+	}
+
+	if err = requestData.IsValid(); err != nil {
+		a.errorResponse(w, r, err)
+		return
+	}
+
+	auditRec := a.makeAuditRecord(r, "changeUsername", audit.Fail)
+	defer a.audit.LogRecord(audit.LevelAuth, auditRec)
+
+	if err = a.app.ChangeUsername(userID, requestData.Password, requestData.NewUsername); err != nil {
 		a.errorResponse(w, r, model.NewErrBadRequest(err.Error()))
 		return
 	}

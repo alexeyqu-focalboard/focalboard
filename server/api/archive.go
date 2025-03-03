@@ -160,20 +160,22 @@ func (a *API) handleArchiveImport(w http.ResponseWriter, r *http.Request) {
 	auditRec.AddMeta("size", handle.Size)
 
 	opt := model.ImportArchiveOptions{
-		TeamID:     teamID,
-		ModifiedBy: userID,
+		TeamID:           teamID,
+		ModifiedBy:       userID,
+		PreserveMetadata: true,
 	}
 
-	if err := a.app.ImportArchive(file, opt); err != nil {
+	board, errr := a.app.ImportArchive(file, opt)
+	if errr != nil {
 		a.logger.Debug("Error importing archive",
 			mlog.String("team_id", teamID),
-			mlog.Err(err),
+			mlog.Err(errr),
 		)
-		a.errorResponse(w, r, err)
+		a.errorResponse(w, r, errr)
 		return
 	}
 
-	jsonStringResponse(w, http.StatusOK, "{}")
+	jsonStringResponse(w, http.StatusOK, "{\"boardId\": \""+board+"\"}")
 	auditRec.Success()
 }
 

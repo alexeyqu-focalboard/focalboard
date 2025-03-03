@@ -53,6 +53,30 @@ class Archiver {
         }
     }
 
+    private static async importArchiveTrelloFromFile(file: File, signupToken: string): Promise<void> {
+        const newUserInfo = await mutator.importFullArchiveTrello(file, signupToken)
+        if (newUserInfo.length > 0) {
+            // pack it as json and download
+            const link = document.createElement('a')
+            link.style.display = 'none'
+
+            const date = new Date()
+            const filename = `focalboard-new-users-${date.getFullYear()}-${date.getMonth() + 1}-${date.getDate()}.json`
+
+            const blob = new Blob([JSON.stringify(newUserInfo, null, 2)], {type: 'application/json'})
+            link.href = URL.createObjectURL(blob)
+            link.download = filename
+            document.body.appendChild(link)		// FireFox support
+
+            link.click()
+
+            // TODO: Review if this is needed in the future, this is to fix the problem with linux webview links
+            if (window.openInNewBrowser) {
+                window.openInNewBrowser(link.href)
+            }
+        }
+    }
+
     static isValidBlock(block: Block): boolean {
         if (!block.id || !block.boardId) {
             return false
@@ -69,6 +93,26 @@ class Archiver {
             const file = input.files && input.files[0]
             if (file) {
                 await Archiver.importArchiveFromFile(file)
+            }
+
+            onComplete?.()
+        }
+
+        input.style.display = 'none'
+        document.body.appendChild(input)
+        input.click()
+
+        // TODO: Remove or reuse input
+    }
+
+    static importFullArchiveTrello(signupToken: string, onComplete?: () => void): void {
+        const input = document.createElement('input')
+        input.type = 'file'
+        input.accept = '.json'
+        input.onchange = async () => {
+            const file = input.files && input.files[0]
+            if (file) {
+                await Archiver.importArchiveTrelloFromFile(file, signupToken)
             }
 
             onComplete?.()

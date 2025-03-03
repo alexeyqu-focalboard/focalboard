@@ -11,9 +11,10 @@ import {IUser} from '../../user'
 import FocalboardLogoIcon from '../../widgets/icons/focalboard_logo'
 import Menu from '../../widgets/menu'
 import MenuWrapper from '../../widgets/menuWrapper'
-import {getMe, setMe} from '../../store/users'
+import {getMe, isAdmin, setMe} from '../../store/users'
 import {useAppSelector, useAppDispatch} from '../../store/hooks'
 import {Utils} from '../../utils'
+import {getClientConfig} from '../../store/clientConfig'
 
 import ModalWrapper from '../modalWrapper'
 
@@ -30,7 +31,9 @@ const SidebarUserMenu = () => {
     const history = useHistory()
     const [showRegistrationLinkDialog, setShowRegistrationLinkDialog] = useState(false)
     const user = useAppSelector<IUser|null>(getMe)
+    const isUserAdmin = useAppSelector<boolean>(isAdmin);
     const intl = useIntl()
+    const clientConfig = useAppSelector(getClientConfig)
 
     if (Utils.isFocalboardPlugin()) {
         return <></>
@@ -42,7 +45,7 @@ const SidebarUserMenu = () => {
                     <div className='logo'>
                         <div className='logo-title'>
                             <FocalboardLogoIcon/>
-                            <span>{'Focalboard'}</span>
+                            <span>{clientConfig.featureFlags['FOCALBOARD_ENVIRONMENT'] == 'prod' ? 'Борда' : 'Focalboard'}</span>
                             <div className='versionFrame'>
                                 <div
                                     className='version'
@@ -56,6 +59,15 @@ const SidebarUserMenu = () => {
                     <Menu>
                         {user && user.username !== 'single-user' && <>
                             <Menu.Label><b>{user.username}</b></Menu.Label>
+                            {isUserAdmin &&
+                                <Menu.Text
+                                    id='admin'
+                                    name={intl.formatMessage({id: 'Sidebar.admin', defaultMessage: 'Admin'})}
+                                    onClick={async () => {
+                                        history.push('/admin')
+                                    }}
+                                />
+                            }
                             <Menu.Text
                                 id='logout'
                                 name={intl.formatMessage({id: 'Sidebar.logout', defaultMessage: 'Log out'})}
@@ -70,6 +82,20 @@ const SidebarUserMenu = () => {
                                 name={intl.formatMessage({id: 'Sidebar.changePassword', defaultMessage: 'Change password'})}
                                 onClick={async () => {
                                     history.push('/change_password')
+                                }}
+                            />
+                            <Menu.Text
+                                id='changeEmail'
+                                name={intl.formatMessage({id: 'Sidebar.changeEmail', defaultMessage: 'Change email'})}
+                                onClick={async () => {
+                                    history.push('/change_email')
+                                }}
+                            />
+                            <Menu.Text
+                                id='changeUsername'
+                                name={intl.formatMessage({id: 'Sidebar.changeUsername', defaultMessage: 'Change username'})}
+                                onClick={async () => {
+                                    history.push('/change_username')
                                 }}
                             />
                             <Menu.Text

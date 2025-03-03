@@ -3,12 +3,11 @@
 /* eslint-disable max-lines */
 import React, {useState, useEffect, useRef} from 'react'
 import {FormattedMessage, IntlShape} from 'react-intl'
-import {useDrop, useDrag} from 'react-dnd'
+import {useDrop, useDrag, DropTargetMonitor} from 'react-dnd'
 
 import {Constants, Permission} from '../../constants'
 import {IPropertyOption, IPropertyTemplate, Board, BoardGroup} from '../../blocks/board'
 import {BoardView} from '../../blocks/boardView'
-import {Card} from '../../blocks/card'
 import mutator from '../../mutator'
 import IconButton from '../../widgets/buttons/iconButton'
 import AddIcon from '../../widgets/icons/add'
@@ -34,7 +33,7 @@ type Props = {
     readonly: boolean
     addCard: (groupByOptionId?: string, show?: boolean) => Promise<void>
     propertyNameChanged: (option: IPropertyOption, text: string) => Promise<void>
-    onDropToColumn: (srcOption: IPropertyOption, card?: Card, dstOption?: IPropertyOption) => void
+    moveColumn: (option: IPropertyOption, dstOption: IPropertyOption, monitor: DropTargetMonitor, ref: React.RefObject<HTMLDivElement>) => void
     calculationMenuOpen: boolean
     onCalculationMenuOpen: () => void
     onCalculationMenuClose: () => void
@@ -65,10 +64,13 @@ export default function KanbanColumnHeader(props: Props): JSX.Element {
         collect: (monitor) => ({
             isOver: monitor.isOver(),
         }),
-        drop: (item: IPropertyOption) => {
-            props.onDropToColumn(item, undefined, group.option)
+        hover(item: IPropertyOption, monitor){
+            if (!headerRef.current) {
+                return
+            }
+            props.moveColumn(item, group.option, monitor, headerRef)
         },
-    }), [props.onDropToColumn])
+    }), [props.moveColumn])
 
     useEffect(() => {
         setGroupTitle(group.option.value)
@@ -166,6 +168,7 @@ export default function KanbanColumnHeader(props: Props): JSX.Element {
                             <Menu>
                                 <Menu.Text
                                     id='hide'
+                                    disabled={true}
                                     icon={<HideIcon/>}
                                     name={intl.formatMessage({id: 'BoardComponent.hide', defaultMessage: 'Hide'})}
                                     onClick={() => mutator.hideViewColumn(board.id, activeView, group.option.id || '')}

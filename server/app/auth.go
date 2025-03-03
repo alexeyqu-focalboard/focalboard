@@ -194,6 +194,58 @@ func (a *App) RegisterUser(username, email, password string) error {
 	return nil
 }
 
+
+// RegisterOrFetchUser creates a new user if the provided data is valid.
+func (a *App) RegisterOrFetchUser(username, email, password string) (string, error) {
+	var user *model.User
+	if username != "" {
+		var err error
+		user, err = a.store.GetUserByUsername(username)
+		if err != nil && !model.IsErrNotFound(err) {
+			return "", err
+		}
+		if user != nil {
+			return user.ID, errors.New("The username already exists")
+		}
+	}
+
+	if user == nil && email != "" {
+		var err error
+		user, err = a.store.GetUserByEmail(email)
+		if err != nil && !model.IsErrNotFound(err) {
+			return "", err
+		}
+		if user != nil {
+			return user.ID, errors.New("The email already exists")
+		}
+	}
+
+	// TODO: Move this into the config
+	passwordSettings := auth.PasswordSettings{
+		MinimumLength: 6,
+	}
+
+	err := auth.IsPasswordValid(password, passwordSettings)
+	if err != nil {
+		return "", errors.Wrap(err, "Invalid password")
+	}
+
+	user, err = a.store.CreateUser(&model.User{
+		ID:          utils.NewID(utils.IDTypeUser),
+		Username:    username,
+		Email:       email,
+		Password:    auth.HashPassword(password),
+		MfaSecret:   "",
+		AuthService: a.config.AuthMode,
+		AuthData:    "",
+	})
+	if err != nil {
+		return "", errors.Wrap(err, "Unable to create the new user")
+	}
+
+	return user.ID, nil
+}
+
 func (a *App) UpdateUserPassword(username, password string) error {
 	err := a.store.UpdateUserPassword(username, auth.HashPassword(password))
 	if err != nil {
@@ -225,6 +277,60 @@ func (a *App) ChangePassword(userID, oldPassword, newPassword string) error {
 	err := a.store.UpdateUserPasswordByID(userID, auth.HashPassword(newPassword))
 	if err != nil {
 		return errors.Wrap(err, "unable to update password")
+	}
+
+	return nil
+}
+
+func (a *App) ChangeEmail(userID, oldPassword, newEmail string) error {
+	var user *model.User
+	if userID != "" {
+		var err error
+		user, err = a.store.GetUserByID(userID)
+		if err != nil {
+			return errors.Wrap(err, "invalid username or password")
+		}
+	}
+
+	if user == nil {
+		return errors.New("invalid username or password")
+	}
+
+	if !auth.ComparePassword(user.Password, oldPassword) {
+		a.logger.Debug("Invalid password for user", mlog.String("userID", user.ID))
+		return errors.New("invalid username or password")
+	}
+
+	err := a.store.UpdateUserEmailByID(userID, newEmail)
+	if err != nil {
+		return errors.Wrap(err, "unable to update email")
+	}
+
+	return nil
+}
+
+func (a *App) ChangeUsername(userID, oldPassword, newUsername string) error {
+	var user *model.User
+	if userID != "" {
+		var err error
+		user, err = a.store.GetUserByID(userID)
+		if err != nil {
+			return errors.Wrap(err, "invalid username or password")
+		}
+	}
+
+	if user == nil {
+		return errors.New("invalid username or password")
+	}
+
+	if !auth.ComparePassword(user.Password, oldPassword) {
+		a.logger.Debug("Invalid password for user", mlog.String("userID", user.ID))
+		return errors.New("invalid username or password")
+	}
+
+	err := a.store.UpdateUserUsernameByID(userID, newUsername)
+	if err != nil {
+		return errors.Wrap(err, "unable to update username")
 	}
 
 	return nil

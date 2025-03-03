@@ -7,7 +7,7 @@ import cloneDeep from 'lodash/cloneDeep'
 
 import {BlockIcons} from './blockIcons'
 import {Block, BlockPatch, createPatchesFromBlocks} from './blocks/block'
-import {Board, BoardMember, BoardsAndBlocks, IPropertyOption, IPropertyTemplate, PropertyTypeEnum, createBoard, createPatchesFromBoards, createPatchesFromBoardsAndBlocks, createCardPropertiesPatches} from './blocks/board'
+import {Board, BoardMember, BoardsAndBlocks, IPropertyOption, IPropertyTemplate, PropertyTypeEnum, MemberRole, createBoard, createPatchesFromBoards, createPatchesFromBoardsAndBlocks, createCardPropertiesPatches} from './blocks/board'
 import {BoardView, ISortOption, createBoardView, KanbanCalculationFields} from './blocks/boardView'
 import {Card, createCard} from './blocks/card'
 import {ContentBlock} from './blocks/contentBlock'
@@ -20,6 +20,9 @@ import {Utils, IDType} from './utils'
 import {UserSettings} from './userSettings'
 import TelemetryClient, {TelemetryCategory, TelemetryActions} from './telemetry/telemetryClient'
 import {Category} from './store/sidebar'
+import {Trello} from './import/trello/trello'
+import {convertTrello, makeUsername} from './import/trello/convertTrello'
+import {ArchiveUtils} from './import/archiveutils'
 
 /* eslint-disable max-lines */
 import {UserConfigPatch, UserPreference} from './user'
@@ -586,7 +589,7 @@ class Mutator {
 
         const newCardProperties: IPropertyTemplate[] = cloneDeep(oldCardProperties)
         const newTemplate = newCardProperties.find((o: IPropertyTemplate) => o.id === template.id)!
-        newTemplate.options.push(option)
+        newTemplate.options.unshift(option)
 
         await this.updateBoardCardProperties(boardId, oldCardProperties, newCardProperties, description)
     }
@@ -770,6 +773,7 @@ class Mutator {
 
     // Views
 
+    // function stopped being used after the commit 4906e260 - sort by options only locally
     async changeViewSortOptions(boardId: string, viewId: string, oldSortOptions: ISortOption[], sortOptions: ISortOption[]): Promise<void> {
         await undoManager.perform(
             async () => {
@@ -783,6 +787,7 @@ class Mutator {
         )
     }
 
+    // function stopped being used after the commit da1d7877 - filters are saved in store
     async changeViewFilter(boardId: string, viewId: string, oldFilter: FilterGroup, filter: FilterGroup): Promise<void> {
         await undoManager.perform(
             async () => {
@@ -1191,6 +1196,67 @@ class Mutator {
     // Not a mutator, but convenient to put here since Mutator wraps OctoClient
     async importFullArchive(file: File): Promise<Response> {
         return octoClient.importFullArchive(file)
+    }
+
+    async importFullArchiveTrello(file: File, signupToken: string): Promise<Array<Record<string, string>>> {
+        const fileContents = await new Response(file.stream()).text()
+        const input = JSON.parse(fileContents) as Trello
+
+        const memberIdMap = new Map<string, string>()
+        const newUserInfo: Array<Record<string, string>> = []
+        await Promise.all(input.members.map(async (member) => {
+            const username = makeUsername(member.username, member.fullName)
+            const email = username + '@sysblok.ru'
+            const password = Math.random().toString(36).slice(2)
+            const response = await octoClient.registerOrFetch(email, username, password, signupToken)
+            if (response.code === 200 && response.json.userId) {
+                memberIdMap.set(member.id, response.json.userId)
+                if (response.json.isNew) {
+                    console.log(`new user ${email}`)
+                    newUserInfo.push({
+                        trelloId: member.id,
+                        trelloUsername: `@${member.username}`,
+                        trelloFullName: member.fullName,
+                        focalboardId: response.json.userId,
+                        focalboardEmail: email,
+                        focalboardUsername: `@${username}`,
+                        focalboardPassword: password,
+                    })
+                } else {
+                    console.log(`old user ${email}`)
+                }
+            } else if (response.code === 401) {
+                Utils.assertFailure(`ERROR: invalid token, can't import members ${response.json.error}`)
+            } else {
+                Utils.assertFailure(`ERROR: ${response.json.error}`)
+            }
+        }))
+
+        const [boards, blocks] = convertTrello(input, memberIdMap)
+        const outputData = ArchiveUtils.buildBlockArchive(boards, blocks)
+
+        const convertedFile = new File([outputData], 'trello.boardarchive')
+
+        const resp = await this.importFullArchive(convertedFile)
+        const respJson = await resp.json() as {boardId: string}
+        const boardId = respJson.boardId
+
+        // invite the users to the board
+        for (const focalboardMemberId of memberIdMap.values()) {
+            const minimumRole = MemberRole.Editor
+            const newMember = {
+                boardId,
+                userId: focalboardMemberId,
+                roles: minimumRole,
+                schemeEditor: minimumRole === MemberRole.Editor,
+                schemeCommenter: minimumRole === MemberRole.Editor || minimumRole === MemberRole.Commenter,
+                schemeViewer: minimumRole === MemberRole.Editor || minimumRole === MemberRole.Commenter || minimumRole === MemberRole.Viewer,
+            } as BoardMember
+            this.createBoardMember(newMember)
+        }
+
+        // returning new user info to be downloaded
+        return newUserInfo
     }
 
     get canUndo(): boolean {
