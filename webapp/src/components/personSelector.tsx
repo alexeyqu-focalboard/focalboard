@@ -70,7 +70,7 @@ const selectStyles = {
 }
 
 const PersonSelector = (props: Props): JSX.Element => {
-    const {readOnly, userIDs, allowAddUsers, isMulti, closeMenuOnSelect = true, emptyDisplayValue, showMe = false, onChange} = props
+    const {readOnly, userIDs, allowAddUsers, isMulti, closeMenuOnSelect = false, emptyDisplayValue, showMe = false, onChange} = props
 
     const clientConfig = useAppSelector<ClientConfig>(getClientConfig)
     const intl = useIntl()
@@ -159,9 +159,9 @@ const PersonSelector = (props: Props): JSX.Element => {
     }, [boardUsers, allowAddUsers, boardUsersById, me])
 
     let primaryClass = 'Person'
-    if (isMulti) {
-        primaryClass = 'MultiPerson'
-    }
+    // if (isMulti) {
+    //     primaryClass = 'MultiPerson'
+    // }
     let secondaryClass = ''
     if (props.property) {
         secondaryClass = ` ${props.property.valueClassName(readOnly)}`
@@ -189,12 +189,20 @@ const PersonSelector = (props: Props): JSX.Element => {
                 className={`${primaryClass}${secondaryClass}`}
                 classNamePrefix={'react-select'}
                 formatOptionLabel={formatOptionLabel}
-                styles={selectStyles}
                 placeholder={emptyDisplayValue}
                 getOptionLabel={(o: IUser) => o.username}
                 getOptionValue={(a: IUser) => a.id}
                 value={users}
                 onChange={onChange}
+                menuPortalTarget={document.body}
+                menuPosition="fixed"
+                styles={{
+                    ...selectStyles,
+                    menuPortal: (base) => ({
+                        ...base,
+                        zIndex: 9999
+                    })
+                }}
             />
         </>
     )
